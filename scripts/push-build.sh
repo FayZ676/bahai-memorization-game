@@ -2,13 +2,7 @@
 set -euo pipefail
 
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-PROJECT="$REPO/MemorizationGame.xcodeproj"
-SCHEME="MemorizationGame"
-BUILD_DIR="$REPO/build"
-ARCHIVE="$BUILD_DIR/$SCHEME.xcarchive"
-EXPORT_DIR="$BUILD_DIR/export"
-EXPORT_OPTIONS="$BUILD_DIR/ExportOptions.plist"
-TEAM_ID="WG5M4FAV79"
+UPLOAD="${ASC_UPLOAD:-$HOME/.claude/skills/app-store-connect/upload.sh}"
 VERSION_TOOL="$REPO/scripts/project_version.py"
 
 marketing_version=""
@@ -22,7 +16,8 @@ usage() {
   cat <<'EOF'
 Usage: scripts/push-build.sh [options]
 
-Bumps the build number, archives Release, and uploads to App Store Connect.
+Bumps the build number, archives Release, and uploads to App Store Connect with the
+app-store-connect skill's shared upload.sh (~/.claude/skills/app-store-connect, or ASC_UPLOAD).
 
   --version X.Y     set the marketing version (default: leave as is)
   --build N         use this build number instead of bumping
@@ -66,6 +61,8 @@ if [[ $export_only -eq 0 ]]; then
   fi
 fi
 
+[[ -x "$UPLOAD" ]] || { echo "shared upload script not found at $UPLOAD (set ASC_UPLOAD)" >&2; exit 1; }
+
 cd "$REPO"
 
 if [[ $allow_dirty -eq 0 && -n "$(git status --porcelain)" ]]; then
@@ -89,58 +86,12 @@ build_number=$(python3 "$VERSION_TOOL" --get build)
 release="$marketing_version ($build_number)"
 echo "==> Releasing $release"
 
-rm -rf "$BUILD_DIR"
-mkdir -p "$BUILD_DIR"
-
-echo "==> Archiving"
-xcodebuild archive \
-  -project "$PROJECT" \
-  -scheme "$SCHEME" \
-  -configuration Release \
-  -destination 'generic/platform=iOS' \
-  -archivePath "$ARCHIVE" \
-  -allowProvisioningUpdates
+# Archiving and uploading are shared by every app: the app-store-connect skill's upload.sh.
+upload_args=("$REPO" --version "$marketing_version" --build "$build_number")
+[[ $export_only -eq 1 ]] && upload_args+=(--export-only)
+"$UPLOAD" "${upload_args[@]}"
 
 if [[ $export_only -eq 1 ]]; then
-  destination="export"
-else
-  destination="upload"
-fi
-
-cat > "$EXPORT_OPTIONS" <<EOF
-<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-  <key>method</key><string>app-store-connect</string>
-  <key>destination</key><string>$destination</string>
-  <key>teamID</key><string>$TEAM_ID</string>
-  <key>signingStyle</key><string>automatic</string>
-  <key>uploadSymbols</key><true/>
-  <key>manageAppVersionAndBuildNumber</key><false/>
-</dict>
-</plist>
-EOF
-
-echo "==> Exporting ($destination)"
-export_args=(
-  -exportArchive
-  -archivePath "$ARCHIVE"
-  -exportPath "$EXPORT_DIR"
-  -exportOptionsPlist "$EXPORT_OPTIONS"
-  -allowProvisioningUpdates
-)
-if [[ $export_only -eq 0 ]]; then
-  export_args+=(
-    -authenticationKeyPath "$ASC_KEY_PATH"
-    -authenticationKeyID "$ASC_KEY_ID"
-    -authenticationKeyIssuerID "$ASC_ISSUER_ID"
-  )
-fi
-xcodebuild "${export_args[@]}"
-
-if [[ $export_only -eq 1 ]]; then
-  echo "==> Exported to $EXPORT_DIR (not uploaded)"
   exit 0
 fi
 

@@ -41,9 +41,10 @@ scripts/push-build.sh --version 1.2   # also set the marketing version
 scripts/push-build.sh --export-only   # signed .ipa in build/, no upload, no key needed
 ```
 
-The script refuses to run on a dirty working tree, then archives Release for a generic iOS
-device, uploads via `xcodebuild -exportArchive` with `destination: upload`, and tags the
-release `v<version>-<build>`. Those tags are the anchor for diffing "everything since the
+The script refuses to run on a dirty working tree, bumps the build number, then hands
+archiving and uploading to the shared `upload.sh` in `~/.claude/skills/app-store-connect`
+(the same one every app uses; `ASC_UPLOAD` points elsewhere), and tags the release
+`v<version>-<build>`. Those tags are the anchor for diffing "everything since the
 last release" when writing release notes.
 
 Version numbers live in `project.pbxproj`; `project_version.py` reads and writes them for
