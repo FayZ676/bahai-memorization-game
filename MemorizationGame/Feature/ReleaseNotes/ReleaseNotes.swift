@@ -19,6 +19,32 @@ struct ReleaseNote: Identifiable {
 enum ReleaseNotes {
     static let all: [ReleaseNote] = [
         ReleaseNote(
+            version: "2.4.1",
+            headline: "Prayers are easier to read, and the whole prayer opens with a big first letter.",
+            highlights: [
+                ReleaseHighlight(
+                    symbol: "text.alignleft",
+                    title: "Easier to read",
+                    text: "The words in a prayer now sit evenly apart. The lines no longer stretch to the edge."
+                ),
+                ReleaseHighlight(
+                    symbol: "book",
+                    title: "A big first letter",
+                    text: "Tap the name of a prayer at the top. The whole prayer opens, with a large first letter. A small arrow by the name shows you can tap it."
+                ),
+                ReleaseHighlight(
+                    symbol: "text.word.spacing",
+                    title: "Memorize button",
+                    text: "When you look at a prayer in the book, tap Memorize at the top to add it to your prayers."
+                ),
+                ReleaseHighlight(
+                    symbol: "hand.tap",
+                    title: "Hide many words",
+                    text: "Press and hold a word. Then slide your finger over more words to hide them all."
+                )
+            ]
+        ),
+        ReleaseNote(
             version: "2.4",
             headline: "Choose how hidden words look, and see your place as you say a prayer.",
             highlights: [

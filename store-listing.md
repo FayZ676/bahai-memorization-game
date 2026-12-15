@@ -27,6 +27,13 @@ No account. No sign-in. No ads. Your prayers, your progress, and your voice stay
 
 Hide what you know. Read what you don't. Come back tomorrow.
 
+## What's New — 2.4.1 (4000)
+Prayers now read more like a page in a book. Words sit evenly apart instead of stretching to fill each line, and the whole prayer opens with a large first letter.
+
+Tap a prayer's name at the top to read it whole. A small arrow now shows you can. In Writings, the button that adds a prayer now says Memorize.
+
+You can scroll to the very end of a prayer, and the tip there explains how to hide many words at once: press, hold, and glide.
+
 ## What's New — 2.4 (4000)
 Choose how hidden words look while you recite: a line under each one, or a blank page with nothing to lean on. Pick it from the ⋯ menu on a prayer, or in Settings.
 
