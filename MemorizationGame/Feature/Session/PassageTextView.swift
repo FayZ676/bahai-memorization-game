@@ -15,16 +15,7 @@ struct PassageTextView: View {
         } content: {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
-                    if let path = passage.sourcePath {
-                        Text(path)
-                            .appFont(Typography.footnote)
-                            .foregroundStyle(Theme.faint)
-                    }
-
-                    Text(fullText)
-                        .appFont(Typography.verse)
-                        .foregroundStyle(Theme.ink)
-                        .lineSpacing(4)
+                    DropCapText(text: fullText)
                         .frame(maxWidth: .infinity, alignment: .leading)
 
                     if let author = passage.author {

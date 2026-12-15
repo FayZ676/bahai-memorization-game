@@ -48,6 +48,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -140,7 +141,8 @@ import kotlin.math.sin
 private const val PAGE_TOP_MARGIN = 18
 private const val FOLLOW_THRESHOLD = 0.7f
 private const val RAIL_SAMPLES = 48
-private const val TIP_HEIGHT = 40
+private const val TIP_GAP = 20
+private const val TIP = "Tap a word to hide it, or press, hold and glide to hide many"
 private const val SNAP_REACH = 0.3f
 
 @Stable
@@ -333,7 +335,12 @@ fun SessionScreen(
         val tolerance = layout.lineHeight * 0.6f
         val scrollTop = scroll.value.toFloat()
         val bottomPadding = controlsHeight + with(density) { Spacing.xxl.toPx() }
-        val contentHeight = topInset + layout.height + with(density) { TIP_HEIGHT.dp.toPx() } + bottomPadding
+        val tipGap = with(density) { TIP_GAP.dp.toPx() }
+        val tipColumn = layout.width - with(density) { (Typography.micro.size * fontScale).dp.toPx() + Spacing.xs.toPx() }
+        val tipText = remember(fontScale, tipColumn) {
+            measurer.measure(TIP, Typography.micro.style(fontScale), constraints = Constraints(maxWidth = tipColumn.toInt().coerceAtLeast(1))).size.height.toFloat()
+        }
+        val contentHeight = topInset + layout.height + 2 * tipGap + tipText + bottomPadding
         val maxScrollTop = maxOf(contentHeight - viewportHeight, 0f)
 
         fun focusedParagraph(): Int = armedParagraph ?: layout.paragraphIndex(scroll.value.toFloat(), tolerance) ?: 0
@@ -514,9 +521,10 @@ fun SessionScreen(
                 com.faizififita.verses.theme.InfoNote(
                     Typography.micro,
                     color = Theme.faint,
-                    text = "Tap and glide over words to show or hide them",
+                    text = TIP,
                     modifier = Modifier
-                        .offset { IntOffset(metrics.textMargin.toInt(), (topInset + layout.height + 20.dp.toPx()).toInt()) }
+                        .width(with(density) { layout.width.toDp() })
+                        .offset { IntOffset(metrics.textMargin.toInt(), (topInset + layout.height + tipGap).toInt()) }
                         .alpha(chromeAlpha),
                 )
             }
@@ -580,7 +588,7 @@ fun SessionScreen(
                     if (!settled) {
                         scope.launch { scroll.scrollTo(target.toInt()) }
                     } else {
-                        tops.filter { it <= maxScrollTop + 1 }.minByOrNull { abs(it - target) }
+                        (tops.filter { it <= maxScrollTop + 1 } + maxScrollTop).minByOrNull { abs(it - target) }
                             ?.takeIf { abs(it - target) <= viewportHeight * SNAP_REACH }
                             ?.let { target = it }
                         scrollTo(target, 300)
@@ -693,7 +701,9 @@ private class ParagraphSnap(
     override suspend fun ScrollScope.performFling(initialVelocity: Float): Float {
         val start = scroll.value.toFloat()
         val natural = decay.calculateTargetValue(start, initialVelocity)
-        val nearest = if (active) tops.minByOrNull { abs(it - natural) }?.takeIf { abs(it - natural) <= reach } else null
+        val ceiling = scroll.maxValue.toFloat()
+        val candidates = tops.filter { it <= ceiling + 1 } + ceiling
+        val nearest = if (active) candidates.minByOrNull { abs(it - natural) }?.takeIf { abs(it - natural) <= reach } else null
         if (nearest == null) return decayFling(initialVelocity)
         val target = nearest.coerceIn(0f, scroll.maxValue.toFloat())
         if (abs(target - start) < 0.5f) return 0f

@@ -10,13 +10,10 @@ struct PrayerDetailView: View {
 
     var body: some View {
         Screen {
-            ScreenHeader(title: "Preview", onBack: { dismiss() }) {
-                Button(action: memorize) {
-                    Image(systemName: "text.word.spacing")
-                        .foregroundStyle(Theme.accent)
-                }
-                .buttonStyle(.icon)
-                .accessibilityLabel("Memorize")
+            ScreenHeader(title: "Preview", onBack: { dismiss() }, slotWidth: 110) {
+                Button("Memorize", action: memorize)
+                    .foregroundStyle(Theme.accent)
+                    .buttonStyle(.pill)
             }
         } content: {
             WritingReader(

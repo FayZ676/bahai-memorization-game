@@ -1,6 +1,20 @@
 package com.faizififita.verses.feature.browse
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.width
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.drawText
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -20,7 +34,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Check
-import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -45,6 +58,8 @@ import com.faizififita.verses.theme.Colophon
 import com.faizififita.verses.theme.IconButton
 import com.faizififita.verses.theme.InfoNote
 import com.faizififita.verses.theme.LocalFontScale
+import com.faizififita.verses.theme.PillButton
+import com.faizififita.verses.theme.GARAMOND_CAP_HEIGHT
 import com.faizififita.verses.theme.Radius
 import com.faizififita.verses.theme.Screen
 import com.faizififita.verses.theme.ScreenHeader
@@ -55,6 +70,10 @@ import com.faizififita.verses.theme.card
 
 private const val MAX_BLOCK_LENGTH = 1200
 private const val LINE_GAP = 4
+private const val DROP_CAP_LINES = 3
+private const val DROP_CAP_GUTTER = 0.3f
+private const val INITIAL_SEARCH_LIMIT = 3
+private val MEMORIZE_SLOT_WIDTH = 110.dp
 
 private data class TextBlock(val text: String, val range: IntRange) {
     fun localRange(textRange: IntRange): IntRange? {
@@ -91,7 +110,7 @@ private data class TextBlock(val text: String, val range: IntRange) {
 }
 
 @Composable
-fun WritingReader(heading: String, author: String?, attribution: String?, text: String, highlight: IntRange?) {
+fun WritingReader(heading: String, author: String?, attribution: String?, text: String, highlight: IntRange?, dropCap: Boolean = false) {
     val scale = LocalFontScale.current
     val blocks = remember(text) { TextBlock.split(text) }
     val list = rememberLazyListState()
@@ -118,6 +137,10 @@ fun WritingReader(heading: String, author: String?, attribution: String?, text: 
             }
         }
         itemsIndexed(blocks) { index, block ->
+            if (dropCap && index == 0) {
+                DropCapText(block.text, verse, capColor = accent)
+                return@itemsIndexed
+            }
             val annotated = remember(block, highlight, accent, scale) {
                 buildAnnotatedString {
                     append(block.text)
@@ -125,7 +148,7 @@ fun WritingReader(heading: String, author: String?, attribution: String?, text: 
                         addStyle(SpanStyle(background = accent.copy(alpha = 0.22f)), local.first, local.last + 1)
                     }
                     if (index == 0) {
-                        block.text.take(3).indexOfFirst { it.isLetter() }.takeIf { it >= 0 }?.let { at ->
+                        block.text.take(INITIAL_SEARCH_LIMIT).indexOfFirst { it.isLetter() }.takeIf { it >= 0 }?.let { at ->
                             addStyle(initial.toSpanStyle(), at, at + 1)
                         }
                     }
@@ -142,10 +165,10 @@ fun PrayerPreviewScreen(store: AppStore, prayerID: Long, highlight: IntRange?, o
     val prayer = PrayerLibrary.prayer(prayerID) ?: return
     CompletesTourStep(TourStep.PickPrayer)
     Screen(header = {
-        ScreenHeader("Preview", onBack = onBack, trailing = {
-            IconButton(Icons.Outlined.VisibilityOff, "Memorize", tint = Theme.accent) {
+        ScreenHeader("Preview", onBack = onBack, slotWidth = MEMORIZE_SLOT_WIDTH, trailing = {
+            PillButton("Memorize", tint = Theme.accent) {
                 val existing = store.passageForPrayer(prayer.id)
-                if (existing != null) return@IconButton onOpenExisting(existing)
+                if (existing != null) return@PillButton onOpenExisting(existing)
                 store.createPassage(
                     title = prayer.title,
                     text = Passage.paragraphsOf(prayer.text).joinToString("\n"),
@@ -165,7 +188,7 @@ fun PrayerPreviewScreen(store: AppStore, prayerID: Long, highlight: IntRange?, o
 fun PassageTextScreen(store: AppStore, passageID: String, onBack: () -> Unit) {
     val passage = store.passage(passageID) ?: return
     Screen(header = { ScreenHeader(passage.title, onBack = onBack) }) {
-        WritingReader("", passage.author, passage.sourcePath, passage.text.replace("\n", "\n\n"), null)
+        WritingReader("", passage.author, null, passage.text.replace("\n", "\n\n"), null, dropCap = true)
     }
 }
 
@@ -239,4 +262,64 @@ fun Field(
             modifier = Modifier.fillMaxWidth().then(if (singleLine) Modifier else Modifier.heightIn(min = 296.dp)),
         )
     }
+}
+
+private class DropCapLayout(val cap: TextLayoutResult, val capTop: Float, val indent: Float, val minHeight: Float, val head: String, val tail: String)
+
+@Composable
+private fun DropCapText(text: String, style: TextStyle, capColor: Color) {
+    val split = remember(text) { dropCapSplit(text) }
+    if (split == null) {
+        Text(text, style = style, color = Theme.ink, modifier = Modifier.fillMaxWidth())
+        return
+    }
+    val measurer = rememberTextMeasurer()
+    val density = LocalDensity.current
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val width = constraints.maxWidth
+        val layout = remember(split, style, width, capColor, density) {
+            with(density) {
+                val fontPx = style.fontSize.toPx()
+                val lineHeightPx = style.lineHeight.toPx()
+                val capHeight = fontPx * GARAMOND_CAP_HEIGHT
+                val spanned = DROP_CAP_LINES - 1
+                val capFontPx = fontPx * (spanned * lineHeightPx + capHeight) / capHeight
+                val cap = measurer.measure(
+                    split.first,
+                    style.copy(fontSize = capFontPx.toSp(), lineHeight = TextUnit.Unspecified, color = capColor),
+                    softWrap = false,
+                )
+                val indent = cap.size.width + fontPx * DROP_CAP_GUTTER
+                val narrow = measurer.measure(split.second, style, constraints = Constraints(maxWidth = (width - indent).toInt().coerceAtLeast(1)))
+                val cut = narrow.getLineEnd(minOf(DROP_CAP_LINES, narrow.lineCount) - 1)
+                DropCapLayout(
+                    cap = cap,
+                    capTop = narrow.firstBaseline + spanned * lineHeightPx - cap.firstBaseline,
+                    indent = indent,
+                    minHeight = DROP_CAP_LINES * lineHeightPx,
+                    head = split.second.substring(0, cut).trimEnd(),
+                    tail = split.second.substring(cut).trimStart(' '),
+                )
+            }
+        }
+        Column(Modifier.fillMaxWidth()) {
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = with(density) { layout.minHeight.toDp() })
+                    .drawBehind { drawText(layout.cap, topLeft = Offset(0f, layout.capTop)) },
+            ) {
+                Spacer(Modifier.width(with(density) { layout.indent.toDp() }))
+                Text(layout.head, style = style, color = Theme.ink)
+            }
+            if (layout.tail.isNotEmpty()) Text(layout.tail, style = style, color = Theme.ink, modifier = Modifier.fillMaxWidth())
+        }
+    }
+}
+
+private fun dropCapSplit(text: String): Pair<String, String>? {
+    val at = text.take(INITIAL_SEARCH_LIMIT).indexOfFirst { it.isLetter() }.takeIf { it >= 0 } ?: return null
+    val rest = text.substring(at + 1).trimStart(' ')
+    if (rest.isEmpty()) return null
+    return text.substring(0, at + 1) to rest
 }

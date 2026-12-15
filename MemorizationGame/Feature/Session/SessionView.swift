@@ -447,8 +447,8 @@ struct SessionView: View {
             return
         }
         let reach = scroll.viewportHeight * 0.3
-        if let nearest = layout.paragraphs.map(\.frame.minY)
-            .filter({ $0 <= maxScrollTop(layout) + 1 })
+        let ceiling = maxScrollTop(layout)
+        if let nearest = (layout.paragraphs.map(\.frame.minY).filter({ $0 <= ceiling + 1 }) + [ceiling])
             .min(by: { abs($0 - target) < abs($1 - target) }),
            abs(nearest - target) <= reach {
             target = nearest
@@ -459,7 +459,7 @@ struct SessionView: View {
     }
 
     private func maxScrollTop(_ layout: PageLayout) -> CGFloat {
-        let content = topInset + layout.size.height + ReadingMetrics.tipHeight(fontScale: fontScale, dynamicType: dynamicTypeSize) + controlsHeight + Spacing.xxl
+        let content = topInset + layout.size.height + ReadingMetrics.tipHeight(columnWidth: layout.size.width, fontScale: fontScale, dynamicType: dynamicTypeSize) + controlsHeight + Spacing.xxl
         return max(content - scroll.viewportHeight, 0)
     }
 
@@ -606,7 +606,7 @@ private struct PageContent: View {
         let drawn = layout.paragraphIndices(near: drawnBand)
         ZStack(alignment: .topLeading) {
             Color.clear
-                .frame(height: topInset + layout.size.height + metrics.tipHeight + bottomInset)
+                .frame(height: topInset + layout.size.height + ReadingMetrics.tipHeight(columnWidth: layout.size.width, fontScale: metrics.fontScale, dynamicType: metrics.dynamicType) + bottomInset)
                 .frame(maxWidth: .infinity)
             ForEach(drawn, id: \.self) { index in
                 paragraph(index)
@@ -628,11 +628,13 @@ private struct PageContent: View {
             RecitationCursor(target: cursorTarget)
                 .offset(x: metrics.textMargin, y: topInset)
             InfoNote(Typography.micro, color: Theme.faint) {
-                Text("Tap and glide over words to show or hide them")
+                Text(ReadingMetrics.tip)
                     .appFont(Typography.micro)
                     .foregroundStyle(Theme.faint)
+                    .fixedSize(horizontal: false, vertical: true)
             }
-            .offset(x: metrics.textMargin, y: topInset + layout.size.height + 20)
+            .frame(width: layout.size.width, alignment: .leading)
+            .offset(x: metrics.textMargin, y: topInset + layout.size.height + metrics.tipGap)
             .opacity(isFocused ? 0 : 1)
             .animation(Motion.focus, value: isFocused)
         }

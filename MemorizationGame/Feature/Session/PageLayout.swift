@@ -3,11 +3,10 @@ import UIKit
 
 struct ReadingMetrics: Equatable {
     let textMargin: CGFloat
-    let maxStretchPerGap: CGFloat
     let wordSpacing: CGFloat
     let lineSpacing: CGFloat
     let paragraphSpacing: CGFloat
-    let tipHeight: CGFloat
+    let tipGap: CGFloat
     let fontScale: CGFloat
     let dynamicType: DynamicTypeSize
 
@@ -15,17 +14,32 @@ struct ReadingMetrics: Equatable {
         let narrow = width < 390
         let unit = fontScale * DynamicTypeScaling.factor(for: dynamicType)
         textMargin = narrow ? 30 : 42
-        maxStretchPerGap = (narrow ? 1.5 : 2.5) * fontScale
         wordSpacing = 7 * fontScale
         lineSpacing = 4 * unit
         paragraphSpacing = 26 * unit
-        tipHeight = Self.tipHeight(fontScale: fontScale, dynamicType: dynamicType)
+        tipGap = Self.tipGap(fontScale: fontScale, dynamicType: dynamicType)
         self.fontScale = fontScale
         self.dynamicType = dynamicType
     }
 
-    static func tipHeight(fontScale: CGFloat, dynamicType: DynamicTypeSize) -> CGFloat {
-        40 * fontScale * DynamicTypeScaling.factor(for: dynamicType)
+    static func tipGap(fontScale: CGFloat, dynamicType: DynamicTypeSize) -> CGFloat {
+        20 * fontScale * DynamicTypeScaling.factor(for: dynamicType)
+    }
+
+    static let tip = "Tap a word to hide it, or press, hold and glide to hide many"
+
+    static func tipHeight(columnWidth: CGFloat, fontScale: CGFloat, dynamicType: DynamicTypeSize) -> CGFloat {
+        let size = Typography.micro.scaledSize(scale: fontScale, dynamicType: dynamicType)
+        let font = UIFont.systemFont(ofSize: size)
+        let iconWidth = UIImage(systemName: "info.circle", withConfiguration: UIImage.SymbolConfiguration(font: font))?.size.width ?? size
+        let textWidth = max(columnWidth - iconWidth - Spacing.xs, 1)
+        let textHeight = (tip as NSString).boundingRect(
+            with: CGSize(width: textWidth, height: .greatestFiniteMagnitude),
+            options: [.usesLineFragmentOrigin, .usesFontLeading],
+            attributes: [.font: font],
+            context: nil
+        ).height
+        return 2 * tipGap(fontScale: fontScale, dynamicType: dynamicType) + ceil(textHeight)
     }
 }
 
@@ -69,21 +83,14 @@ struct PageLayout {
             }
             if !row.isEmpty { rows.append(row) }
             var y = top
-            for (rowNumber, row) in rows.enumerated() {
-                let used = row.map { unitWidths[$0] }.reduce(0, +) + metrics.wordSpacing * CGFloat(row.count - 1)
-                let gap = Self.gap(
-                    slack: width - used,
-                    items: row.count,
-                    lastRow: rowNumber == rows.count - 1,
-                    metrics: metrics
-                )
+            for row in rows {
                 var x: CGFloat = 0
                 for unit in row {
                     for offset in units[unit] {
                         frames[range.lowerBound + offset] = CGRect(x: x, y: y, width: widths[offset], height: lineHeight)
                         x += widths[offset]
                     }
-                    x += gap
+                    x += metrics.wordSpacing
                 }
                 y += lineHeight + metrics.lineSpacing
             }
@@ -168,11 +175,6 @@ struct PageLayout {
             .filter { !$0.isEmpty }
             .map { pixelCeil(($0 as NSString).size(withAttributes: [.font: font]).width, displayScale) }
             .reduce(0, +)
-    }
-
-    private static func gap(slack: CGFloat, items: Int, lastRow: Bool, metrics: ReadingMetrics) -> CGFloat {
-        guard !lastRow, items > 1, slack > 0 else { return metrics.wordSpacing }
-        return metrics.wordSpacing + min(slack / CGFloat(items - 1), metrics.wordSpacing * metrics.maxStretchPerGap)
     }
 
     private static func pixelCeil(_ value: CGFloat, _ scale: CGFloat) -> CGFloat {

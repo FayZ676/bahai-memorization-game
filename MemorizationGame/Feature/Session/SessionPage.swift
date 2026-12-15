@@ -66,8 +66,7 @@ struct ParagraphSnap: ScrollTargetBehavior {
         let proposed = target.rect.minY
         let ceiling = max(context.contentSize.height - context.containerSize.height, 0)
         let reach = context.containerSize.height * Self.reachOfViewport
-        guard let nearest = tops
-            .filter({ $0 <= ceiling + 1 })
+        guard let nearest = (tops.filter({ $0 <= ceiling + 1 }) + [ceiling])
             .min(by: { abs($0 - proposed) < abs($1 - proposed) }),
               abs(nearest - proposed) <= reach else { return }
         target.rect.origin.y = nearest

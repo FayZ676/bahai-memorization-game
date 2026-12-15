@@ -115,6 +115,8 @@ object Motion {
 
 enum class TextFace(val opticalScale: Float) { Sans(1f), Serif(1.08f) }
 
+const val GARAMOND_CAP_HEIGHT = 0.65f
+
 val Garamond = FontFamily(
     Font(R.font.eb_garamond_regular, FontWeight.Normal),
     Font(R.font.eb_garamond_medium, FontWeight.Medium),

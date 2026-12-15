@@ -1,6 +1,8 @@
 import SwiftUI
 
 struct ScreenHeader: View {
+    @Environment(\.fontScale) private var fontScale
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     let title: String
     let onTitleTap: (() -> Void)?
     let leading: AnyView
@@ -43,12 +45,20 @@ struct ScreenHeader: View {
             Group {
                 if let onTitleTap {
                     Button(action: onTitleTap) {
-                        titleText
-                            .contentShape(Rectangle())
+                        HStack(alignment: .firstTextBaseline, spacing: 6) {
+                            titleText
+                            Image(systemName: "chevron.right")
+                                .appFont(Typography.caption.weight(.semibold))
+                                .foregroundStyle(Theme.faint)
+                                .alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + titleCapHeight / 2 }
+                        }
+                        .frame(maxWidth: .infinity)
+                        .contentShape(Rectangle())
                     }
                     .buttonStyle(.haptic)
                 } else {
                     titleText
+                        .frame(maxWidth: .infinity)
                 }
             }
             .frame(maxWidth: .infinity)
@@ -62,12 +72,17 @@ struct ScreenHeader: View {
         .dynamicTypeSize(...DynamicTypeScaling.toolbarLimit)
     }
 
+    private var titleCapHeight: CGFloat {
+        let token = Typography.passageTitle
+        let size = token.scaledSize(scale: fontScale, dynamicType: min(dynamicTypeSize, DynamicTypeScaling.toolbarLimit))
+        return UIFont(name: AppFont.serifName(for: token.weight, italic: token.isItalic), size: size)?.capHeight ?? size * 0.66
+    }
+
     private var titleText: some View {
         Text(title)
             .appFont(Typography.passageTitle)
             .foregroundStyle(Theme.inkBright)
             .lineLimit(1)
-            .frame(maxWidth: .infinity)
     }
 }
 

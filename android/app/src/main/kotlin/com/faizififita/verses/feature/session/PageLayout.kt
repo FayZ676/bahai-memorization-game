@@ -10,7 +10,6 @@ import kotlin.math.exp
 
 data class ReadingMetrics(
     val textMargin: Float,
-    val maxStretchPerGap: Float,
     val wordSpacing: Float,
     val lineSpacing: Float,
     val paragraphSpacing: Float,
@@ -20,7 +19,6 @@ data class ReadingMetrics(
             val narrow = widthDp < 390
             return ReadingMetrics(
                 textMargin = (if (narrow) 30f else 42f) * density,
-                maxStretchPerGap = (if (narrow) 1.5f else 2.5f) * fontScale,
                 wordSpacing = 7f * fontScale * density,
                 lineSpacing = 4f * fontScale * density,
                 paragraphSpacing = 26f * fontScale * density,
@@ -94,16 +92,14 @@ class PageLayout(
             }
             if (row.isNotEmpty()) rows += row
             var y = top
-            rows.forEachIndexed { rowNumber, items ->
-                val used = items.sumOf { unitWidths[it].toDouble() }.toFloat() + metrics.wordSpacing * (items.size - 1)
-                val gap = gap(width - used, items.size, rowNumber == rows.size - 1)
+            for (items in rows) {
                 var x = 0f
                 for (unit in items) {
                     for (offset in units[unit]) {
                         frames[range.first + offset] = WordFrame(Rect(x, y, x + widths[offset], y + lineHeight), leads[offset], cores[offset])
                         x += widths[offset]
                     }
-                    x += gap
+                    x += metrics.wordSpacing
                 }
                 y += lineHeight + metrics.lineSpacing
             }
@@ -158,11 +154,6 @@ class PageLayout(
             else units += mutableListOf(offset)
         }
         return units
-    }
-
-    private fun gap(slack: Float, items: Int, lastRow: Boolean): Float {
-        if (lastRow || items <= 1 || slack <= 0) return metrics.wordSpacing
-        return metrics.wordSpacing + minOf(slack / (items - 1), metrics.wordSpacing * metrics.maxStretchPerGap)
     }
 
     private fun Rect.inflate(dx: Float, dy: Float) = Rect(left - dx, top - dy, right + dx, bottom + dy)

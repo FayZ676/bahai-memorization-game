@@ -62,3 +62,26 @@ struct IconButtonStyle: ButtonStyle {
 extension ButtonStyle where Self == IconButtonStyle {
     static var icon: IconButtonStyle { IconButtonStyle() }
 }
+
+struct PillButtonStyle: ButtonStyle {
+    var height: CGFloat = 38
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .appFont(Typography.button)
+            .lineLimit(1)
+            .fixedSize()
+            .padding(.horizontal, 16)
+            .frame(height: height)
+            .background(Theme.surface, in: Capsule())
+            .overlay(Capsule().stroke(Theme.hairline, lineWidth: 1))
+            .opacity(configuration.isPressed ? 0.6 : 1)
+            .onChange(of: configuration.isPressed) { _, pressed in
+                if pressed { Feedback.tap() }
+            }
+    }
+}
+
+extension ButtonStyle where Self == PillButtonStyle {
+    static var pill: PillButtonStyle { PillButtonStyle() }
+}

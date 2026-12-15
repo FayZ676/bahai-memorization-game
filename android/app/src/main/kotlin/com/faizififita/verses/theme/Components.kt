@@ -46,6 +46,9 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.layout.FirstBaseline
+import androidx.compose.ui.platform.LocalDensity
+import kotlin.math.roundToInt
 import com.faizififita.verses.support.Feedback
 
 fun Modifier.haptic(enabled: Boolean = true, role: Role = Role.Button, onClick: () -> Unit): Modifier = this.then(
@@ -116,17 +119,32 @@ fun ScreenHeader(
             if (onBack != null) IconButton(Icons.AutoMirrored.Outlined.ArrowBackIos, "Back", iconSize = 15.dp, onClick = onBack)
             else leading()
         }
-        Text(
-            title,
-            style = Typography.passageTitle.scaled,
-            color = Theme.inkBright,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            textAlign = TextAlign.Center,
+        val titleStyle = Typography.passageTitle.scaled
+        val capHeight = with(LocalDensity.current) { titleStyle.fontSize.toPx() } * GARAMOND_CAP_HEIGHT
+        Row(
             modifier = Modifier
                 .weight(1f)
                 .then(if (onTitleTap != null) Modifier.haptic(onClick = onTitleTap) else Modifier),
-        )
+            horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+        ) {
+            Text(
+                title,
+                style = titleStyle,
+                color = Theme.inkBright,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.weight(1f, fill = false).alignBy(FirstBaseline),
+            )
+            if (onTitleTap != null) {
+                Icon(
+                    Icons.Outlined.ChevronRight,
+                    null,
+                    tint = Theme.faint,
+                    modifier = Modifier.size(IconSize.small).alignBy { (it.measuredHeight / 2f + capHeight / 2f).roundToInt() },
+                )
+            }
+        }
         Box(Modifier.width(slotWidth).height(IconSize.button), contentAlignment = Alignment.CenterEnd) {
             trailing()
         }
@@ -335,4 +353,29 @@ fun EmptyNote(message: String) {
 fun animatedAlpha(visible: Boolean, durationMillis: Int = Motion.FOCUS): Float {
     val alpha by animateFloatAsState(if (visible) 1f else 0f, androidx.compose.animation.core.tween(durationMillis, easing = Motion.easeInOut), label = "alpha")
     return alpha
+}
+
+@Composable
+fun PillButton(
+    label: String,
+    tint: Color = Theme.navIcon,
+    height: Dp = IconSize.button,
+    onClick: () -> Unit,
+) {
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    LaunchedEffect(pressed) { if (pressed) Feedback.tap() }
+    Box(
+        modifier = Modifier
+            .height(height)
+            .alpha(if (pressed) 0.6f else 1f)
+            .clip(CircleShape)
+            .background(Theme.surface, CircleShape)
+            .border(1.dp, Theme.hairline, CircleShape)
+            .clickable(interactionSource = interaction, indication = null, role = Role.Button, onClick = onClick)
+            .padding(horizontal = 16.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(label, style = Typography.button.scaled, color = tint, maxLines = 1, softWrap = false)
+    }
 }
