@@ -21,6 +21,24 @@ enum Motion {
 
     static let cascadeSpan = 0.6
 
+    static let loopHold = 0.9
+    static let loopGlideDuration = 0.75
+    static let loopGlide = Animation.easeInOut(duration: loopGlideDuration)
+    static let loopVividDuration = 0.45
+    static let loopVivid = Animation.easeInOut(duration: loopVividDuration)
+    static let loopVividHold = 0.8
+    static let loopVanishDuration = 0.9
+    static let loopVanish = Animation.easeInOut(duration: loopVanishDuration)
+    static let loopLineIn = Animation.easeInOut(duration: loopVanishDuration).delay(0.3)
+    static let loopBreath = 0.35
+    static let loopSettleSweeps = 0.1
+    static let loopReturnDuration = 0.9
+    static let loopReturn = Animation.easeInOut(duration: loopReturnDuration)
+    static let loopStopReach: CGFloat = 0.4
+    static let loopStopAnchor: CGFloat = 0.25
+    static let loopVisibleTop: CGFloat = 0.1
+    static let loopVisibleBottom: CGFloat = 0.7
+
     static func cascadeDelay(_ index: Int, of count: Int) -> Double {
         guard count > 1 else { return 0 }
         let t = Double(index) / Double(count - 1)

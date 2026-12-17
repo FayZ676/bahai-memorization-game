@@ -25,10 +25,13 @@ final class VoiceRecitationController {
     private var listener: ConformerRecitation?
     private var owed: Set<Int> = []
     private var reached = 0
-    private var wordCount = 0
+    private var endWord = 0
     private var misses: [Int: Int] = [:]
+    private var endGrace: Task<Void, Never>?
 
     private static let missesBeforeShowing = 2
+    private static let pauseAtEnd = Duration.seconds(1.5)
+    private static let quietBeforeFinishing = Duration.seconds(5)
 
     var isListening: Bool { state == .listening }
 
@@ -43,9 +46,10 @@ final class VoiceRecitationController {
         ConformerRecitation.preload()
     }
 
-    func start(words: [String], hiddenIndices: [Int], from startWord: Int) async {
+    func start(words: [String], hiddenIndices: [Int], span: Range<Int>) async {
+        let startWord = span.lowerBound
         RecitationTrace.begin()
-        RecitationTrace.emit("start", "words=\(words.count) from=\(startWord) hidden=\(hiddenIndices)")
+        RecitationTrace.emit("start", "words=\(words.count) span=\(span) hidden=\(hiddenIndices)")
         guard !hiddenIndices.isEmpty else { return }
         guard state == .idle || state == .failed || state == .micDenied else { return }
         guard await Self.micPermissionGranted() else {
@@ -66,7 +70,7 @@ final class VoiceRecitationController {
             owed = Set(hiddenIndices)
             misses = [:]
             reached = startWord
-            wordCount = words.count
+            endWord = min(span.upperBound, words.count)
             cursorIndex = startWord
             try await capture.start(feeding: listener)
             guard state == .preparingModel else { return }
@@ -82,7 +86,7 @@ final class VoiceRecitationController {
         guard state == .listening, let listener else { return }
         listener.updateHidden(hiddenIndices)
         owed = Set(hiddenIndices)
-        if owed.isEmpty { stop() }
+        advance()
     }
 
     func reveal(_ index: Int) -> Bool {
@@ -113,11 +117,32 @@ final class VoiceRecitationController {
 
     private func advance() {
         guard state == .listening else { return }
-        cursorIndex = min(reached, wordCount - 1)
-        if owed.isEmpty {
-            stop()
-            onCompleted?()
+        cursorIndex = min(reached, endWord - 1)
+        let atEnd = reached >= endWord
+        switch (atEnd, owed.isEmpty) {
+        case (true, true): finish()
+        case (true, false): finishAfter(Self.pauseAtEnd)
+        case (false, true): finishAfter(Self.quietBeforeFinishing)
+        case (false, false): endGrace?.cancel()
         }
+    }
+
+    private func finishAfter(_ wait: Duration) {
+        endGrace?.cancel()
+        endGrace = Task { [weak self] in
+            try? await Task.sleep(for: wait)
+            guard !Task.isCancelled, let self, self.state == .listening else { return }
+            self.finish()
+        }
+    }
+
+    private func finish() {
+        let skipped = owed.sorted()
+        RecitationTrace.emit("voice", "finished at \(reached)/\(endWord), showing skipped \(skipped)")
+        owed = []
+        skipped.forEach { onWordShown?($0) }
+        stop()
+        onCompleted?()
     }
 
     private func flash(_ index: Int) {
@@ -136,6 +161,8 @@ final class VoiceRecitationController {
     }
 
     private func teardown() {
+        endGrace?.cancel()
+        endGrace = nil
         listener?.finish()
         listener = nil
         capture.stop()

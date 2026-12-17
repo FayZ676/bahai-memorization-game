@@ -2,6 +2,7 @@ import CoreGraphics
 
 struct RecitationHighlights {
     private(set) var recited: Set<Int> = []
+    private(set) var sweepsSettled = false
     private(set) var batchPlace: [Int: Int] = [:]
     private var setAside: Set<Int> = []
     private var shakes = 0
@@ -11,6 +12,16 @@ struct RecitationHighlights {
         recited = []
         batchPlace = [:]
         setAside = []
+        sweepsSettled = false
+    }
+
+    mutating func settleSweeps() {
+        sweepsSettled = true
+    }
+
+    mutating func forget(_ index: Int) {
+        recited.remove(index)
+        batchPlace[index] = nil
     }
 
     mutating func putAside(_ index: Int) {
@@ -41,7 +52,7 @@ struct RecitationHighlights {
         flashing == index ? CGFloat(shakes) : 0
     }
 
-    func unattempted(in passage: Passage, from start: Int) -> [Int] {
-        passage.recitableIndices(from: start).filter { !recited.contains($0) && !setAside.contains($0) }
+    func unattempted(in passage: Passage, span: Range<Int>) -> [Int] {
+        passage.recitableIndices(in: span).filter { !recited.contains($0) && !setAside.contains($0) }
     }
 }

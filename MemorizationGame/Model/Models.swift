@@ -97,10 +97,10 @@ struct Passage: Codable, Identifiable, Hashable {
         wordCount > 0 && hiddenWords.count == wordCount
     }
 
-    func recitableIndices(from start: Int) -> [Int] {
-        let owed = hiddenWords.filter { $0 >= start }
+    func recitableIndices(in span: Range<Int>) -> [Int] {
+        let owed = hiddenWords.filter { span.contains($0) }
         guard owed.isEmpty else { return owed.sorted() }
-        return words.indices.filter { $0 >= start && words[$0].contains(where: \.isLetter) }
+        return words.indices.filter { span.contains($0) && words[$0].contains(where: \.isLetter) }
     }
 
     mutating func toggleWord(_ index: Int) {

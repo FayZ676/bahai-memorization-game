@@ -16,12 +16,13 @@ struct SessionView: View {
     @State private var highlights = RecitationHighlights()
     @State private var painting = WordPainting()
     @State private var hint = SessionHint()
+    @State private var loop = RecitationLoop()
     @State private var scroll = PageScroll()
     @State private var pageCache = PageCache()
     @State private var textOrigin = PageOrigin()
     @State private var readingPosition = ScrollPosition(edge: .top)
     @State private var armedParagraph: Int?
-    @State private var startWord = 0
+    @State private var span: Range<Int> = 0..<0
     @State private var controlsHeight: CGFloat = 0
     @State private var headerHeight: CGFloat = 0
     @State private var chromeCleared = false
@@ -130,10 +131,10 @@ struct SessionView: View {
         }
         .onChange(of: vm.passage?.hiddenWords) {
             guard let current = vm.passage else { return }
-            voice.updateHiddenIndices(highlights.unattempted(in: current, from: startWord))
+            voice.updateHiddenIndices(highlights.unattempted(in: current, span: span))
         }
         .onChange(of: voice.state) { _, state in
-            guard focused, state != .preparingModel, state != .listening else { return }
+            guard focused, !loop.isBetweenRounds, state != .preparingModel, state != .listening else { return }
             withAnimation(Motion.focus) { focused = false }
         }
         .onChange(of: isFocused) { _, focused in
@@ -146,6 +147,7 @@ struct SessionView: View {
             }
         }
         .onDisappear {
+            loop.stop()
             voice.stop()
             tour?.isPaused = false
         }
@@ -172,10 +174,12 @@ struct SessionView: View {
                 bottomInset: controlsHeight + Spacing.xxl,
                 cascading: vm.cascading,
                 highlights: highlights,
+                fresh: loop.fresh,
+                unhurried: loop.isBetweenRounds,
                 isFocused: isFocused,
                 cursor: recitationCursor,
                 difficulty: vm.difficulty,
-                fixedStart: isFocused ? layout.paragraphIndex(containing: startWord) : armedParagraph,
+                fixedStart: isFocused ? layout.paragraphIndex(containing: span.lowerBound) : armedParagraph,
                 textOrigin: textOrigin,
                 onMarker: { tapMarker($0, layout: layout) },
                 onTapWord: { point in
@@ -356,9 +360,98 @@ struct SessionView: View {
     private func completeRecitation() {
         RecitationTrace.emit("ui", "recitation complete")
         Feedback.sessionComplete()
+        guard let layout = pageCache.current, let current = vm.passage else { return stopRecitation() }
+        if span == 0..<current.wordCount, current.isMemorized { celebrate() }
+        let passed = loop.roundWasHidden && vm.isLearned(span)
+        let chosen = passed ? [] : vm.wordsToHide(in: span)
+        if passed { loop.advanceStage() }
+        guard let next = words(of: loop.stage, layout: layout) else { return finishJourney() }
+        hideBetweenRounds(chosen, layout: layout, thenRecite: next)
+    }
+
+    private func finishJourney() {
+        stopRecitation()
         withAnimation(.easeInOut(duration: 0.3)) { highlights.clear() }
-        guard startWord == 0, vm.passage?.isMemorized == true else { return }
-        celebrate()
+    }
+
+    private func words(of stage: LoopStage, layout: PageLayout) -> Range<Int>? {
+        guard let paragraphs = stage.paragraphs,
+              layout.paragraphs.indices.contains(paragraphs.lowerBound),
+              layout.paragraphs.indices.contains(paragraphs.upperBound) else { return nil }
+        return layout.paragraphs[paragraphs.lowerBound].words.lowerBound..<layout.paragraphs[paragraphs.upperBound].words.upperBound
+    }
+
+    private func hideBetweenRounds(_ chosen: [Int], layout: PageLayout, thenRecite next: Range<Int>) {
+        loop.beginBetweenRounds()
+        var time = Motion.loopHold
+        let stops = RecitationLoop.stops(for: chosen, in: layout, viewportHeight: scroll.viewportHeight)
+        var plannedTop = scroll.top
+        for stop in stops {
+            guard let first = stop.first, let last = stop.last else { continue }
+            let visible = isComfortablyVisible(first...last, layout: layout, scrolledTo: plannedTop)
+            if !visible {
+                let target = glideTarget(for: first, layout: layout)
+                plannedTop = target
+                loop.after(time) {
+                    loop.settleFresh()
+                    withAnimation(Motion.loopGlide) { readingPosition.scrollTo(y: target) }
+                }
+                time += Motion.loopGlideDuration
+            }
+            for word in stop {
+                loop.after(time) {
+                    guard !vm.isMarked(word) else { return }
+                    highlights.forget(word)
+                    loop.markFresh(word)
+                }
+                loop.after(time + Motion.loopVividHold) {
+                    guard !vm.isMarked(word) else { return }
+                    withAnimation(Motion.loopVanish) { vm.toggleWord(word) }
+                }
+                time += Motion.loopVividHold + Motion.loopVanishDuration + Motion.loopBreath
+            }
+        }
+        loop.after(time) {
+            loop.settleFresh()
+            highlights.settleSweeps()
+        }
+        time += Motion.loopSettleSweeps
+        let paragraph = layout.paragraphIndex(containing: next.lowerBound) ?? 0
+        let returnTop = max(min(layout.paragraphs[paragraph].frame.minY, maxScrollTop(layout)), 0)
+        let glidesBack = abs(returnTop - plannedTop) > 1
+        loop.after(time) {
+            span = next
+            withAnimation(Motion.loopVanish) { highlights.clear() }
+            guard glidesBack else { return }
+            withAnimation(Motion.loopReturn) { readingPosition.scrollTo(y: returnTop) }
+        }
+        time += max(Motion.loopVanishDuration, glidesBack ? Motion.loopReturnDuration : 0)
+        loop.after(time) { startNextRound() }
+    }
+
+    private func isComfortablyVisible(_ words: ClosedRange<Int>, layout: PageLayout, scrolledTo pageTop: CGFloat) -> Bool {
+        let top = topInset - collapse + layout.wordFrames[words.lowerBound].minY - pageTop
+        let bottom = topInset - collapse + layout.wordFrames[words.upperBound].maxY - pageTop
+        return top >= scroll.viewportHeight * Motion.loopVisibleTop
+            && bottom <= scroll.viewportHeight * Motion.loopVisibleBottom
+    }
+
+    private func glideTarget(for index: Int, layout: PageLayout) -> CGFloat {
+        let target = topInset - collapse + layout.wordFrames[index].minY - scroll.viewportHeight * Motion.loopStopAnchor
+        return max(min(target, maxScrollTop(layout)), 0)
+    }
+
+    private func startNextRound() {
+        loop.endBetweenRounds()
+        guard focused, let current = vm.passage else { return stopRecitation() }
+        let remaining = current.recitableIndices(in: span)
+        guard !remaining.isEmpty else { return stopRecitation() }
+        loop.roundWasHidden = vm.isLearned(span)
+        highlights.clear()
+        Feedback.prepareRecitation()
+        Task {
+            await voice.start(words: current.words.map(String.init), hiddenIndices: remaining, span: span)
+        }
     }
 
     private func celebrate() {
@@ -400,25 +493,29 @@ struct SessionView: View {
     }
 
     private func startRecitation(layout: PageLayout) {
-        beginRecitation(at: focusedParagraph(layout), layout: layout)
-    }
-
-    private func beginRecitation(at paragraph: Int, layout: PageLayout) {
-        guard let current = vm.passage, layout.paragraphs.indices.contains(paragraph) else { return }
-        let start = layout.paragraphs[paragraph].words.lowerBound
-        startWord = start
-        let remaining = current.recitableIndices(from: start)
+        guard let current = vm.passage, !layout.paragraphs.isEmpty else { return }
+        let anchor = focusedParagraph(layout)
+        loop.stop()
+        loop.begin(LoopPlan(
+            anchor: anchor,
+            paragraphCount: layout.paragraphs.count
+        ))
+        guard let stageWords = words(of: loop.stage, layout: layout) else { return }
+        span = stageWords
+        let remaining = current.recitableIndices(in: stageWords)
         guard !remaining.isEmpty else { return }
+        loop.roundWasHidden = vm.isLearned(stageWords)
         highlights.clear()
         withAnimation(Motion.focus) { focused = true }
-        scrollToParagraph(paragraph, layout: layout)
+        scrollToParagraph(layout.paragraphIndex(containing: stageWords.lowerBound) ?? 0, layout: layout)
         Feedback.prepareRecitation()
         Task {
-            await voice.start(words: current.words.map(String.init), hiddenIndices: remaining, from: start)
+            await voice.start(words: current.words.map(String.init), hiddenIndices: remaining, span: stageWords)
         }
     }
 
     private func stopRecitation() {
+        loop.stop()
         guard focused else { return }
         withAnimation(Motion.focus) { focused = false }
         voice.stop()
@@ -547,6 +644,15 @@ struct SessionView: View {
                     Text(vm.difficulty.label)
                 }
                 .pickerStyle(.menu)
+                Picker(selection: themeSelection) {
+                    ForEach(AppTheme.allCases, id: \.self) { theme in
+                        Text(theme.label).tag(theme)
+                    }
+                } label: {
+                    Label("Appearance", systemImage: "circle.lefthalf.filled")
+                    Text(vm.appTheme.label)
+                }
+                .pickerStyle(.menu)
             }
             Section {
                 Button(
@@ -566,6 +672,13 @@ struct SessionView: View {
                 .foregroundStyle(Theme.navIcon)
         }
         .buttonStyle(.icon)
+    }
+
+    private var themeSelection: Binding<AppTheme> {
+        Binding(
+            get: { vm.appTheme },
+            set: { theme in Feedback.tapping { vm.appTheme = theme }() }
+        )
     }
 
     private var difficultySelection: Binding<Difficulty> {
@@ -592,6 +705,8 @@ private struct PageContent: View {
     let bottomInset: CGFloat
     let cascading: Bool
     let highlights: RecitationHighlights
+    let fresh: Set<Int>
+    let unhurried: Bool
     let isFocused: Bool
     let cursor: Int?
     let difficulty: Difficulty
@@ -669,7 +784,10 @@ private struct PageContent: View {
             hidden: passage.hiddenWords.filter { words.contains($0) },
             recited: highlights.recited.filter { words.contains($0) },
             batchPlace: highlights.batchPlace.filter { words.contains($0.key) },
+            sweepsSettled: highlights.sweepsSettled,
             flashing: flashing,
+            fresh: fresh.filter { words.contains($0) },
+            unhurried: unhurried,
             shakes: flashing.map { highlights.shakeAmount(at: $0) } ?? 0,
             isFocused: isFocused,
             difficulty: difficulty,
@@ -686,7 +804,10 @@ private struct PageParagraph: View, Equatable {
     let hidden: Set<Int>
     let recited: Set<Int>
     let batchPlace: [Int: Int]
+    let sweepsSettled: Bool
     let flashing: Int?
+    let fresh: Set<Int>
+    let unhurried: Bool
     let shakes: CGFloat
     let isFocused: Bool
     let difficulty: Difficulty
@@ -700,7 +821,10 @@ private struct PageParagraph: View, Equatable {
             && lhs.hidden == rhs.hidden
             && lhs.recited == rhs.recited
             && lhs.batchPlace == rhs.batchPlace
+            && lhs.sweepsSettled == rhs.sweepsSettled
             && lhs.flashing == rhs.flashing
+            && lhs.fresh == rhs.fresh
+            && lhs.unhurried == rhs.unhurried
             && lhs.shakes == rhs.shakes
             && lhs.isFocused == rhs.isFocused
             && lhs.difficulty == rhs.difficulty
@@ -720,9 +844,11 @@ private struct PageParagraph: View, Equatable {
                     difficulty: difficulty,
                     dimmed: !isFocused && hidden.contains(idx),
                     recited: recited.contains(idx),
-                    sweeping: isFocused && hidden.contains(idx) && recited.contains(idx),
+                    sweeping: isFocused && !sweepsSettled && hidden.contains(idx) && recited.contains(idx),
                     sweepDelay: Double(batchPlace[idx] ?? 0) * Motion.sweepStagger,
                     missFlashing: flashing == idx,
+                    fresh: fresh.contains(idx),
+                    unhurried: unhurried,
                     staggerDelay: cascading ? Motion.cascadeDelay(idx, of: tokens.count) : 0
                 )
                 .font(Font(layout.font))

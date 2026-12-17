@@ -54,6 +54,11 @@ final class SessionViewModel {
         set { store.settings.randomHideCount = newValue }
     }
 
+    var appTheme: AppTheme {
+        get { store.settings.appTheme }
+        set { store.settings.appTheme = newValue }
+    }
+
     var difficulty: Difficulty {
         get { store.settings.difficulty }
         set { store.settings.difficulty = newValue }
@@ -66,6 +71,19 @@ final class SessionViewModel {
         cascade { hidden = store.hideRandomWords(passage, count: count, among: visible) }
         ripple(hidden)
         return !hidden.isEmpty
+    }
+
+    func isLearned(_ span: Range<Int>) -> Bool {
+        guard let passage else { return false }
+        return !span.contains { !passage.hiddenWords.contains($0) && passage.words[$0].contains(where: \.isLetter) }
+    }
+
+    func wordsToHide(in span: Range<Int>) -> [Int] {
+        guard let passage else { return [] }
+        let candidates = passage.words.indices.filter {
+            span.contains($0) && !passage.hiddenWords.contains($0) && passage.words[$0].contains(where: \.isLetter)
+        }
+        return Array(candidates.shuffled().prefix(randomHideCount)).sorted()
     }
 
     private func cascade(_ mutate: () -> Void) {

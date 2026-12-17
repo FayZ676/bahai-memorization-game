@@ -13,12 +13,16 @@ enum Theme {
     static let faint     = adaptive(0x9DA39C, 0x6A6A6A)
     static let navIcon   = muted
     static let disabled  = faint
-    static let hiddenInk = faint
+    static let hiddenInk = muted
+    static let hiddenBlur: CGFloat = 0.6
 
     static let hairline  = adaptive(0xDFE2DB, 0x2E2E2E)
 
     static let accent      = adaptive(0x2F6E5B, 0xC89A5A)
     static let accentMuted = adaptive(0xB9BEBA, 0x4A3D28)
+    static let accentVivid = adaptive(0x14B87D, 0xFFB43A)
+    static let vividGlow = 0.85
+    static let vividGlowRadius: CGFloat = 4
     static let warn        = adaptive(0xB4443A, 0xD98A80)
 
     static let landed      = adaptive(0x2E7D32, 0x66BB6A)
