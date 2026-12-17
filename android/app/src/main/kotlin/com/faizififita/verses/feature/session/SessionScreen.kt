@@ -9,6 +9,7 @@ import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.AnimationState
 import androidx.compose.animation.core.animateDecay
@@ -71,6 +72,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -85,6 +87,8 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.BlurredEdgeTreatment
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
@@ -96,6 +100,7 @@ import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
@@ -118,8 +123,11 @@ import com.faizififita.verses.feature.onboarding.LocalTour
 import com.faizififita.verses.feature.onboarding.TourStep
 import com.faizififita.verses.feature.onboarding.ClearsTourButton
 import com.faizififita.verses.feature.onboarding.CompletesTourStep
-import com.faizififita.verses.logic.Passage
+import com.faizififita.verses.logic.AppTheme
 import com.faizififita.verses.logic.Difficulty
+import com.faizififita.verses.logic.LoopPlan
+import com.faizififita.verses.logic.LoopStage
+import com.faizififita.verses.logic.Passage
 import com.faizififita.verses.store.AppStore
 import com.faizififita.verses.support.Feedback
 import com.faizififita.verses.support.ReviewPrompt
@@ -161,6 +169,11 @@ private class Highlights {
         setAside = emptySet()
     }
 
+    fun forget(index: Int) {
+        recited = recited - index
+        batchPlace = batchPlace - index
+    }
+
     fun putAside(index: Int) {
         recited = recited - index
         setAside = setAside + index
@@ -172,7 +185,7 @@ private class Highlights {
         recited = recited + fresh
     }
 
-    fun unattempted(passage: Passage, from: Int) = passage.recitableIndices(from).filter { it !in recited && it !in setAside }
+    fun unattempted(passage: Passage, span: IntRange) = passage.recitableIndices(span).filter { it !in recited && it !in setAside }
 }
 
 @Composable
@@ -194,11 +207,12 @@ fun SessionScreen(
     val voice = remember { VoiceRecitationController(context.applicationContext) }
     val highlights = remember { Highlights() }
     val hint = remember { SessionHint() }
+    val loop = remember { RecitationLoop(scope) }
     val scroll = rememberScrollState()
     var focused by remember { mutableStateOf(false) }
     var chromeCleared by remember { mutableStateOf(false) }
     var armedParagraph by remember { mutableStateOf<Int?>(null) }
-    var startWord by remember { mutableIntStateOf(0) }
+    var span by remember { mutableStateOf(IntRange.EMPTY) }
     var celebration by remember { mutableIntStateOf(0) }
     var headerHeight by remember { mutableFloatStateOf(0f) }
     var controlsHeight by remember { mutableFloatStateOf(0f) }
@@ -244,34 +258,15 @@ fun SessionScreen(
         voice.onWordShown = { index ->
             if (index in current.hiddenWords) store.toggleWord(current, index)
         }
-        voice.onCompleted = {
-            Feedback.sessionComplete()
-            highlights.clear()
-            if (startWord == 0 && store.passage(passageID)?.isMemorized == true) {
-                celebration += 1
-                val shown = celebration
-                scope.launch {
-                    delay(Motion.CELEBRATION_DWELL)
-                    if (celebration == shown) celebration = 0
-                }
-                if (ReviewPrompt.shouldAsk(store.memorizedPassageIDs.size, store.settings)) {
-                    scope.launch {
-                        delay(ReviewPrompt.DELAY_AFTER_CELEBRATION)
-                        store.markReviewRequested()
-                        (context as? Activity)?.let { ReviewPrompt.request(it) }
-                    }
-                }
-            }
-        }
         voice.prepare()
     }
 
     LaunchedEffect(passage.hiddenWords) {
-        voice.updateHiddenIndices(highlights.unattempted(passage, startWord))
+        voice.updateHiddenIndices(highlights.unattempted(passage, span))
     }
 
     LaunchedEffect(voice.state) {
-        if (focused && voice.state != VoiceRecitationController.State.PreparingModel && voice.state != VoiceRecitationController.State.Listening) {
+        if (focused && !loop.isBetweenRounds && voice.state != VoiceRecitationController.State.PreparingModel && voice.state != VoiceRecitationController.State.Listening) {
             focused = false
         }
     }
@@ -287,6 +282,7 @@ fun SessionScreen(
 
     DisposableEffect(Unit) {
         onDispose {
+            loop.stop()
             voice.stop()
             tour?.isPaused = false
         }
@@ -316,9 +312,40 @@ fun SessionScreen(
     }
 
     fun stopRecitation() {
+        loop.stop()
         if (!focused) return
         focused = false
         voice.stop()
+    }
+
+    fun celebrate() {
+        celebration += 1
+        val shown = celebration
+        scope.launch {
+            delay(Motion.CELEBRATION_DWELL)
+            if (celebration == shown) celebration = 0
+        }
+        if (ReviewPrompt.shouldAsk(store.memorizedPassageIDs.size, store.settings)) {
+            scope.launch {
+                delay(ReviewPrompt.DELAY_AFTER_CELEBRATION)
+                store.markReviewRequested()
+                (context as? Activity)?.let { ReviewPrompt.request(it) }
+            }
+        }
+    }
+
+    fun isLearned(words: IntRange): Boolean {
+        val latest = store.passage(passageID) ?: return false
+        return words.none { it !in latest.hiddenWords && latest.words[it].any(Char::isLetter) }
+    }
+
+    fun wordsToHide(words: IntRange): List<Int> {
+        val latest = store.passage(passageID) ?: return emptyList()
+        return latest.words.indices
+            .filter { it in words && it !in latest.hiddenWords && latest.words[it].any(Char::isLetter) }
+            .shuffled()
+            .take(store.settings.randomHideCount)
+            .sorted()
     }
 
     BoxWithConstraints(Modifier.fillMaxSize().background(Theme.bg)) {
@@ -351,17 +378,105 @@ fun SessionScreen(
 
         fun scrollToParagraph(paragraph: Int) = scrollTo(layout.paragraphs[paragraph].frame.top)
 
-        fun beginRecitation(paragraph: Int) {
-            if (paragraph !in layout.paragraphs.indices) return
-            val start = layout.paragraphs[paragraph].words.first
-            startWord = start
-            val remaining = current.recitableIndices(start)
+        fun words(stage: LoopStage): IntRange? {
+            val paragraphs = stage.paragraphs ?: return null
+            if (paragraphs.first !in layout.paragraphs.indices || paragraphs.last !in layout.paragraphs.indices) return null
+            return layout.paragraphs[paragraphs.first].words.first..layout.paragraphs[paragraphs.last].words.last
+        }
+
+        fun startRecitation(anchor: Int) {
+            if (layout.paragraphs.isEmpty()) return
+            val latest = store.passage(passageID) ?: return
+            loop.stop()
+            loop.begin(LoopPlan(anchor, layout.paragraphs.size))
+            val stageWords = words(loop.stage) ?: return
+            span = stageWords
+            val remaining = latest.recitableIndices(stageWords)
             if (remaining.isEmpty()) return
+            loop.roundWasHidden = isLearned(stageWords)
             highlights.clear()
             focused = true
-            scrollToParagraph(paragraph)
-            scope.launch { voice.start(current.words, remaining, start) }
+            scrollToParagraph(layout.paragraphIndex(stageWords.first) ?: 0)
+            scope.launch { voice.start(latest.words, remaining, stageWords) }
         }
+
+        fun startNextRound() {
+            loop.endBetweenRounds()
+            val latest = store.passage(passageID)
+            if (!focused || latest == null) return stopRecitation()
+            val remaining = latest.recitableIndices(span)
+            if (remaining.isEmpty()) return stopRecitation()
+            loop.roundWasHidden = isLearned(span)
+            highlights.clear()
+            val round = span
+            scope.launch { voice.start(latest.words, remaining, round) }
+        }
+
+        fun isComfortablyVisible(first: Int, last: Int, pageTop: Float): Boolean {
+            val top = topInset - collapse + layout.wordFrames[first].rect.top - pageTop
+            val bottom = topInset - collapse + layout.wordFrames[last].rect.bottom - pageTop
+            return top >= viewportHeight * Motion.LOOP_VISIBLE_TOP && bottom <= viewportHeight * Motion.LOOP_VISIBLE_BOTTOM
+        }
+
+        fun glideTarget(index: Int): Float =
+            (topInset - collapse + layout.wordFrames[index].rect.top - viewportHeight * Motion.LOOP_STOP_ANCHOR).coerceIn(0f, maxScrollTop)
+
+        fun hideBetweenRounds(chosen: List<Int>, next: IntRange) {
+            loop.beginBetweenRounds()
+            var time = Motion.LOOP_HOLD
+            var plannedTop = scroll.value.toFloat()
+            for (stop in RecitationLoop.stops(chosen, layout, viewportHeight)) {
+                if (!isComfortablyVisible(stop.first(), stop.last(), plannedTop)) {
+                    val target = glideTarget(stop.first())
+                    plannedTop = target
+                    loop.after(time) {
+                        loop.settleFresh()
+                        scope.launch { scroll.animateScrollTo(target.toInt(), Motion.loopGlide()) }
+                    }
+                    time += Motion.LOOP_GLIDE
+                }
+                for (word in stop) {
+                    loop.after(time) {
+                        if (word in (store.passage(passageID)?.hiddenWords ?: emptySet())) return@after
+                        highlights.forget(word)
+                        loop.markFresh(word)
+                    }
+                    loop.after(time + Motion.LOOP_VIVID_HOLD) {
+                        if (word !in (store.passage(passageID)?.hiddenWords ?: emptySet())) toggleWord(word)
+                    }
+                    time += Motion.LOOP_VIVID_HOLD + Motion.LOOP_VANISH + Motion.LOOP_BREATH
+                }
+            }
+            val paragraph = layout.paragraphIndex(next.first) ?: 0
+            val returnTop = layout.paragraphs[paragraph].frame.top.coerceIn(0f, maxScrollTop)
+            val glidesBack = abs(returnTop - plannedTop) > 1f
+            loop.after(time) {
+                loop.settleFresh()
+                span = next
+                highlights.clear()
+                if (glidesBack) scope.launch { scroll.animateScrollTo(returnTop.toInt(), Motion.loopReturn()) }
+            }
+            time += maxOf(Motion.LOOP_VANISH, if (glidesBack) Motion.LOOP_RETURN else 0)
+            loop.after(time) { startNextRound() }
+        }
+
+        fun finishJourney() {
+            stopRecitation()
+            highlights.clear()
+        }
+
+        fun completeRecitation() {
+            Feedback.sessionComplete()
+            val latest = store.passage(passageID) ?: return stopRecitation()
+            if (span == 0 until latest.wordCount && latest.isMemorized) celebrate()
+            val passed = loop.roundWasHidden && isLearned(span)
+            val chosen = if (passed) emptyList() else wordsToHide(span)
+            if (passed) loop.advanceStage()
+            val next = words(loop.stage) ?: return finishJourney()
+            hideBetweenRounds(chosen, next)
+        }
+
+        SideEffect { voice.onCompleted = ::completeRecitation }
 
         fun onRecite() {
             when (voice.state) {
@@ -371,9 +486,9 @@ fun SessionScreen(
                 else -> {
                     val paragraph = focusedParagraph()
                     val granted = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
-                    if (granted) beginRecitation(paragraph)
+                    if (granted) startRecitation(paragraph)
                     else {
-                        pendingStart = { beginRecitation(paragraph) }
+                        pendingStart = { startRecitation(paragraph) }
                         permission.launch(Manifest.permission.RECORD_AUDIO)
                     }
                 }
@@ -489,11 +604,13 @@ fun SessionScreen(
                             focused = focused,
                             difficulty = store.settings.difficulty,
                             cascading = cascading,
+                            fresh = loop.fresh,
+                            unhurried = loop.isBetweenRounds,
                             modifier = Modifier.offset { IntOffset(metrics.textMargin.toInt(), (topInset + paragraph.frame.top).toInt()) },
                         )
                     }
                 }
-                val start = if (focused) layout.paragraphIndex(startWord) else armedParagraph ?: layout.paragraphIndex(scrollTop, tolerance)
+                val start = if (focused) layout.paragraphIndex(span.first) else armedParagraph ?: layout.paragraphIndex(scrollTop, tolerance)
                 layout.paragraphs.forEachIndexed { index, paragraph ->
                     if (paragraph.frame.bottom < drawnTop || paragraph.frame.top > drawnBottom) return@forEachIndexed
                     ParagraphMarker(
@@ -645,6 +762,11 @@ fun SessionScreen(
                                 optionsOpen = false
                                 store.updateSettings { it.copy(difficulty = difficulty) }
                             },
+                            appTheme = store.settings.appTheme,
+                            onChooseTheme = { theme ->
+                                optionsOpen = false
+                                store.updateSettings { it.copy(appTheme = theme) }
+                            },
                             onReportIssue = { optionsOpen = false; onReportIssue() },
                             onFeedback = { optionsOpen = false; onFeedback() },
                         )
@@ -739,6 +861,8 @@ private fun PageParagraph(
     focused: Boolean,
     difficulty: Difficulty,
     cascading: Boolean,
+    fresh: Set<Int>,
+    unhurried: Boolean,
     modifier: Modifier,
 ) {
     val paragraph = layout.paragraphs[index]
@@ -761,6 +885,8 @@ private fun PageParagraph(
                     sweepDelayMillis = (highlights.batchPlace[word] ?: 0) * Motion.SWEEP_STAGGER,
                     flashing = highlights.flashing == word,
                     shakes = if (highlights.flashing == word) highlights.shakes else 0,
+                    fresh = word in fresh,
+                    unhurried = unhurried,
                     staggerMillis = if (cascading) (Motion.cascadeDelay(word, passage.words.size) * 1000).toInt() else 0,
                 )
             }
@@ -784,21 +910,39 @@ private fun Word(
     sweepDelayMillis: Int,
     flashing: Boolean,
     shakes: Int,
+    fresh: Boolean,
+    unhurried: Boolean,
     staggerMillis: Int,
 ) {
     val parts = remember(token) { WordParts.of(token) }
     val coreAlpha by animateFloatAsState(
         if (concealed) 0f else 1f,
-        if (recited && !concealed) Motion.reveal() else Motion.fade(staggerMillis),
+        when {
+            recited && !concealed -> Motion.reveal()
+            unhurried -> Motion.loopVanish()
+            else -> Motion.fade(staggerMillis)
+        },
         label = "core",
     )
     val lineAlpha by animateFloatAsState(
         if (concealed) 1f else 0f,
-        if (concealed) tween(Motion.FADE, Motion.LINE_FADE_DELAY + staggerMillis, Motion.easeInOut)
+        if (concealed) (if (unhurried) Motion.loopLineIn() else tween(Motion.FADE, Motion.LINE_FADE_DELAY + staggerMillis, Motion.easeInOut))
         else if (recited) Motion.reveal() else tween(180, easing = Motion.easeInOut),
         label = "line",
     )
-    val coreColor by animateColorAsState(if (dimmed) Theme.hiddenInk else Theme.ink, Motion.fade(staggerMillis), label = "dim")
+    val coreColor by animateColorAsState(
+        when {
+            fresh -> Theme.accentVivid
+            dimmed -> Theme.hiddenInk
+            else -> Theme.ink
+        },
+        if (unhurried) Motion.loopVivid() else Motion.fade(staggerMillis),
+        label = "dim",
+    )
+    val glow by animateFloatAsState(if (fresh) 1f else 0f, Motion.loopVivid(), label = "glow")
+    val blur by animateDpAsState(if (dimmed) Theme.hiddenBlur else 0.dp, Motion.fade(staggerMillis), label = "blur")
+    val vivid = Theme.accentVivid
+    val glowRadius = with(LocalDensity.current) { Theme.vividGlowRadius.toPx() }
     val sweep by animateFloatAsState(if (sweeping) 1f else 0f, if (sweeping) Motion.sweep(sweepDelayMillis) else snap(), label = "sweep")
     val shake = remember { Animatable(0f) }
     LaunchedEffect(shakes) {
@@ -814,10 +958,11 @@ private fun Word(
     }
     val highlight by animateColorAsState(if (flashing) Theme.warn.copy(alpha = 0.2f) else Color.Transparent, tween(300), label = "flash")
     val punctuation = if (difficulty == Difficulty.Blank) ink.copy(alpha = ink.alpha * coreAlpha) else ink
-    val text = remember(parts, coreColor, coreAlpha, punctuation) {
+    val text = remember(parts, coreColor, coreAlpha, punctuation, glow, vivid) {
+        val halo = if (glow > 0f) Shadow(vivid.copy(alpha = Theme.VIVID_GLOW * glow * coreAlpha), Offset.Zero, glowRadius) else null
         buildAnnotatedString {
             withStyle(SpanStyle(color = if (parts.lead == "-") ink else punctuation)) { append(parts.lead) }
-            withStyle(SpanStyle(color = coreColor.copy(alpha = coreColor.alpha * coreAlpha))) { append(parts.core) }
+            withStyle(SpanStyle(color = coreColor.copy(alpha = coreColor.alpha * coreAlpha), shadow = halo)) { append(parts.core) }
             withStyle(SpanStyle(color = punctuation)) { append(parts.trail) }
         }
     }
@@ -829,6 +974,7 @@ private fun Word(
         maxLines = 1,
         modifier = Modifier
             .offset { IntOffset(frame.rect.left.toInt(), (frame.rect.top - top).toInt()) }
+            .blur(blur, BlurredEdgeTreatment.Unbounded)
             .graphicsLayer {
                 translationX = with(density) { 4.dp.toPx() } * sin(shake.value * PI.toFloat() * 3)
                 compositingStrategy = if (sweeping) CompositingStrategy.Offscreen else CompositingStrategy.Auto
@@ -965,6 +1111,8 @@ private fun OptionsMenu(
     onShowAll: () -> Unit,
     difficulty: Difficulty,
     onChooseDifficulty: (Difficulty) -> Unit,
+    appTheme: AppTheme,
+    onChooseTheme: (AppTheme) -> Unit,
     onReportIssue: () -> Unit,
     onFeedback: () -> Unit,
 ) {
@@ -987,6 +1135,16 @@ private fun OptionsMenu(
         )
         for (option in Difficulty.entries) {
             MenuItem(option.label, if (option == difficulty) Icons.Outlined.Check else null) { onChooseDifficulty(option) }
+        }
+        HorizontalDivider(color = Theme.hairline)
+        Text(
+            "Appearance",
+            style = Typography.footnote.style(LocalFontScale.current),
+            color = Theme.faint,
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+        )
+        for (option in AppTheme.entries) {
+            MenuItem(option.label, if (option == appTheme) Icons.Outlined.Check else null) { onChooseTheme(option) }
         }
         HorizontalDivider(color = Theme.hairline)
         MenuItem("Report Issue", Icons.Outlined.ErrorOutline, onReportIssue)

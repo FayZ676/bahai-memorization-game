@@ -29,10 +29,10 @@ data class Passage(
 
     val isMemorized: Boolean get() = wordCount > 0 && hiddenWords.size == wordCount
 
-    fun recitableIndices(from: Int): List<Int> {
-        val owed = hiddenWords.filter { it >= from }
+    fun recitableIndices(span: IntRange): List<Int> {
+        val owed = hiddenWords.filter { it in span }
         if (owed.isNotEmpty()) return owed.sorted()
-        return words.indices.filter { it >= from && words[it].any(Char::isLetter) }
+        return words.indices.filter { it in span && words[it].any(Char::isLetter) }
     }
 
     fun togglingWord(index: Int): Passage =

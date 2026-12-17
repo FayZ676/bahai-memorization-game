@@ -5,6 +5,10 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.MainScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 class VoiceRecitationController(context: Context) {
@@ -23,8 +27,10 @@ class VoiceRecitationController(context: Context) {
     private var listener: ConformerRecitation? = null
     private var owed = mutableSetOf<Int>()
     private var reached = 0
-    private var wordCount = 0
+    private var endWord = 0
     private val misses = HashMap<Int, Int>()
+    private val scope = MainScope()
+    private var endGrace: Job? = null
 
     val isListening: Boolean get() = state == State.Listening
 
@@ -36,8 +42,9 @@ class VoiceRecitationController(context: Context) {
         state = State.MicDenied
     }
 
-    suspend fun start(words: List<String>, hiddenIndices: List<Int>, from: Int) {
-        ConformerRecitation.trace("start words=${words.size} from=$from hidden=${hiddenIndices.size}")
+    suspend fun start(words: List<String>, hiddenIndices: List<Int>, span: IntRange) {
+        val from = span.first
+        ConformerRecitation.trace("start words=${words.size} span=$span hidden=${hiddenIndices.size}")
         if (hiddenIndices.isEmpty()) return
         if (state != State.Idle && state != State.Failed && state != State.MicDenied) return
         state = State.PreparingModel
@@ -55,7 +62,7 @@ class VoiceRecitationController(context: Context) {
             owed = hiddenIndices.toMutableSet()
             misses.clear()
             reached = from
-            wordCount = words.size
+            endWord = minOf(span.last + 1, words.size)
             cursorIndex = from
             withContext(Dispatchers.Default) { capture.start(listener) }
             if (state != State.PreparingModel) return
@@ -72,7 +79,7 @@ class VoiceRecitationController(context: Context) {
         if (state != State.Listening) return
         listener.updateHidden(hiddenIndices)
         owed = hiddenIndices.toMutableSet()
-        if (owed.isEmpty()) stop()
+        advance()
     }
 
     fun hasPassed(index: Int): Boolean = index < reached
@@ -101,11 +108,31 @@ class VoiceRecitationController(context: Context) {
 
     private fun advance() {
         if (state != State.Listening) return
-        cursorIndex = minOf(reached, wordCount - 1)
-        if (owed.isEmpty()) {
-            stop()
-            onCompleted()
+        cursorIndex = minOf(reached, endWord - 1)
+        val atEnd = reached >= endWord
+        when {
+            atEnd && owed.isEmpty() -> finish()
+            atEnd -> finishAfter(PAUSE_AT_END)
+            owed.isEmpty() -> finishAfter(QUIET_BEFORE_FINISHING)
+            else -> endGrace?.cancel()
         }
+    }
+
+    private fun finishAfter(wait: Long) {
+        endGrace?.cancel()
+        endGrace = scope.launch {
+            delay(wait)
+            if (state == State.Listening) finish()
+        }
+    }
+
+    private fun finish() {
+        val skipped = owed.sorted()
+        ConformerRecitation.trace("finished at $reached/$endWord, showing skipped $skipped")
+        owed = mutableSetOf()
+        skipped.forEach { onWordShown(it) }
+        stop()
+        onCompleted()
     }
 
     private fun flash(index: Int) {
@@ -124,6 +151,8 @@ class VoiceRecitationController(context: Context) {
     }
 
     private fun teardown() {
+        endGrace?.cancel()
+        endGrace = null
         listener?.finish()
         listener = null
         capture.stop()
@@ -132,5 +161,7 @@ class VoiceRecitationController(context: Context) {
 
     companion object {
         private const val MISSES_BEFORE_SHOWING = 2
+        private const val PAUSE_AT_END = 1500L
+        private const val QUIET_BEFORE_FINISHING = 5000L
     }
 }

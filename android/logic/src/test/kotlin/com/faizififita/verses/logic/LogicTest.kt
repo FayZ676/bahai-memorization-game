@@ -108,4 +108,29 @@ class LogicTest {
         assertEquals("Practiced yesterday", label(now - 2 * hour))
         assertEquals("3 days since practice", label(now - 3 * 24 * hour))
     }
+
+    private fun walk(count: Int, anchor: Int): String {
+        val plan = LoopPlan(anchor, count)
+        val path = mutableListOf<String>()
+        var stage = plan.opening
+        while (stage != LoopStage.Done && path.size < 80) {
+            path += when (stage) {
+                is LoopStage.Learn -> "L${stage.paragraph + 1}"
+                is LoopStage.Join -> "J${stage.span.first + 1}-${stage.span.last + 1}"
+                LoopStage.Done -> ""
+            }
+            stage = plan.stage(stage)
+        }
+        return path.joinToString(" ")
+    }
+
+    @Test
+    fun loopPlanDoublesFromTheAnchor() {
+        assertEquals("L1", walk(1, 0))
+        assertEquals("L1 L2 J1-2 L3 J1-3", walk(3, 0))
+        assertEquals("L1 L2 J1-2 L3 L4 J3-4 J1-4 L5 J1-5", walk(5, 0))
+        assertEquals("L1 L2 J1-2 L3 L4 J3-4 J1-4 L5 L6 J5-6 L7 L8 J7-8 J5-8 J1-8", walk(8, 0))
+        assertEquals("L3 L4 J3-4 L5 L6 J5-6 J3-6", walk(6, 2))
+        assertEquals("L4", walk(4, 3))
+    }
 }

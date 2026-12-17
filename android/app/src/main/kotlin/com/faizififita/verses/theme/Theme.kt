@@ -35,6 +35,7 @@ object Theme {
     val accentPair = adaptive(0x2F6E5B, 0xC89A5A)
     private val accentMutedPair = adaptive(0xB9BEBA, 0x4A3D28)
     private val warnPair = adaptive(0xB4443A, 0xD98A80)
+    private val accentVividPair = adaptive(0x14B87D, 0xFFB43A)
 
     @Composable @ReadOnlyComposable
     private fun pick(pair: Pair<Color, Color>) = if (LocalDark.current) pair.second else pair.first
@@ -49,10 +50,14 @@ object Theme {
     val faint @Composable @ReadOnlyComposable get() = pick(faintPair)
     val navIcon @Composable @ReadOnlyComposable get() = muted
     val disabled @Composable @ReadOnlyComposable get() = faint
-    val hiddenInk @Composable @ReadOnlyComposable get() = faint
+    val hiddenInk @Composable @ReadOnlyComposable get() = muted
+    val hiddenBlur = 0.6.dp
     val hairline @Composable @ReadOnlyComposable get() = pick(hairlinePair)
     val accent @Composable @ReadOnlyComposable get() = pick(accentPair)
     val accentMuted @Composable @ReadOnlyComposable get() = pick(accentMutedPair)
+    val accentVivid @Composable @ReadOnlyComposable get() = pick(accentVividPair)
+    const val VIVID_GLOW = 0.85f
+    val vividGlowRadius = 6.dp
     val warn @Composable @ReadOnlyComposable get() = pick(warnPair)
     val shadow = Color.Black
 }
@@ -95,6 +100,18 @@ object Motion {
     const val SCROLL = 400
     const val CASCADE_SPAN = 0.6
     const val CELEBRATION_DWELL = 3200L
+    const val LOOP_HOLD = 900
+    const val LOOP_GLIDE = 750
+    const val LOOP_VIVID = 450
+    const val LOOP_VIVID_HOLD = 800
+    const val LOOP_VANISH = 900
+    const val LOOP_LINE_DELAY = 300
+    const val LOOP_BREATH = 350
+    const val LOOP_RETURN = 900
+    const val LOOP_STOP_REACH = 0.4f
+    const val LOOP_STOP_ANCHOR = 0.25f
+    const val LOOP_VISIBLE_TOP = 0.1f
+    const val LOOP_VISIBLE_BOTTOM = 0.7f
 
     fun <T> toggle() = tween<T>(TOGGLE, easing = easeInOut)
     fun <T> standard() = tween<T>(STANDARD, easing = easeInOut)
@@ -102,6 +119,11 @@ object Motion {
     fun <T> fade(delay: Int = 0) = tween<T>(FADE, delay, easeInOut)
     fun <T> reveal() = tween<T>(REVEAL, easing = easeOut)
     fun <T> sweep(delayMillis: Int = 0) = tween<T>(SWEEP, delayMillis, easeOut)
+    fun <T> loopVivid() = tween<T>(LOOP_VIVID, easing = easeInOut)
+    fun <T> loopVanish() = tween<T>(LOOP_VANISH, easing = easeInOut)
+    fun <T> loopLineIn() = tween<T>(LOOP_VANISH, LOOP_LINE_DELAY, easeInOut)
+    fun <T> loopGlide() = tween<T>(LOOP_GLIDE, easing = easeInOut)
+    fun <T> loopReturn() = tween<T>(LOOP_RETURN, easing = easeInOut)
     fun <T> push() = tween<T>(STANDARD, easing = FastOutSlowInEasing)
     fun <T> settle() = tween<T>(TOGGLE, easing = LinearOutSlowInEasing)
     fun <T> celebrate() = spring<T>(dampingRatio = 0.55f, stiffness = Spring.StiffnessLow)
